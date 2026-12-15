@@ -70,6 +70,7 @@ The linter implements the following rules:
 * [template-instance-rule](./rules/template-instance-rule.md) - Checks that the dashboard has a templated instance.
 * [template-label-promql-rule](./rules/template-label-promql-rule.md) - Checks that the dashboard templated labels have proper PromQL expressions.
 * [template-on-time-change-reload-rule](./rules/template-on-time-change-reload-rule.md) - Checks that the dashboard template variables are configured to reload on time change.
+* [annotation-datasource-rule](./rules/annotation-datasource-rule.md) - Checks that each annotation uses a templated datasource.
 * [panel-datasource-rule](./rules/panel-datasource-rule.md) - Checks that each panel uses the templated datasource.
 * [panel-title-description-rule](./rules/panel-title-description-rule.md) - Checks that each panel has a title and description.
 * [panel-units-rule](./rules/panel-units-rule.md) - Checks that each panel uses has valid units defined.
