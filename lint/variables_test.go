@@ -201,3 +201,47 @@ func TestVariableExpansion(t *testing.T) {
 		require.Equal(t, tc.result, s, tc.desc)
 	}
 }
+
+func TestLogQLVariableExpansion(t *testing.T) {
+	variables := []Template{
+		{Name: "query", Current: map[string]interface{}{"value": `{job="mysql"}`}},
+	}
+
+	for _, tc := range []struct {
+		desc   string
+		expr   string
+		result string
+	}{
+		{
+			desc:   "Should replace a variable that is the whole query",
+			expr:   "${query}",
+			result: `{job="mysql"}`,
+		},
+		{
+			desc:   "Should replace a variable at the start of a line",
+			expr:   "rate(\n$query [5m])",
+			result: "rate(\n{job=\"mysql\"} [5m])",
+		},
+		{
+			desc:   "Should replace a variable after a quoted string",
+			expr:   `{job="mysql"}|="a"$__interval`,
+			result: `{job="mysql"}|="a"4867856611ms`,
+		},
+		{
+			desc:   "Should not fail on an unclosed range",
+			expr:   "rate($query[$__auto",
+			result: `rate({job="mysql"}[12345ms`,
+		},
+		{
+			desc:   "Should replace a variable in a range",
+			expr:   "rate($query[$__auto])",
+			result: `rate({job="mysql"}[12345ms])`,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			s, err := expandLogQLVariables(tc.expr, variables)
+			require.NoError(t, err)
+			require.Equal(t, tc.result, s)
+		})
+	}
+}
