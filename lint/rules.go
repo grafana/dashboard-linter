@@ -179,6 +179,7 @@ func NewRuleSet() RuleSet {
 			NewTemplateLabelPromQLRule(),
 			NewTemplateOnTimeRangeReloadRule(),
 			NewPanelDatasourceRule(),
+			NewAnnotationDatasourceRule(),
 			NewPanelTitleDescriptionRule(),
 			NewPanelUnitsRule(),
 			NewPanelNoTargetsRule(),
