@@ -243,7 +243,7 @@ func expandLogQLVariables(expr string, variables []Template) (string, error) {
 						return "", err
 					}
 					// If the variable is within square brackets, remove the '$' prefix
-					if strings.HasPrefix(part[v[0]-1:v[0]], "[") && strings.HasSuffix(part[v[1]:v[1]+1], "]") {
+					if strings.HasSuffix(part[:v[0]], "[") && strings.HasPrefix(part[v[1]:], "]") {
 						val = strings.TrimPrefix(val, "$")
 					}
 					subparts = append(subparts, val)
