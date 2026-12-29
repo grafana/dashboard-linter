@@ -2,6 +2,7 @@ package lint
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ func TestMultiSelectMatchers(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ expr, source, want string }{
+		{"up{location='$region'}", "$datasource", "=~"},
+		{"up{location!=`$region`}", "$datasource", "!~"},
 		{`up{server="${region:raw}-$env"}`, "$datasource", "=~"},
 		{`up{server="${region:raw}-${env:csv}"}`, "$datasource", ""},
 		{`up{region="$region"}`, "$logs", ""},
@@ -70,6 +73,15 @@ func TestMultiSelectWarnings(t *testing.T) {
 		expr      string
 		all, stat bool
 	}{
+		{"rate(up{env=~'$env'}[$__rate_interval])", true, true},
+		{"up{env=~`$env`}", true, true},
+		{"sqrt(sum(up{env=~'$env'}))", true, false},
+		{"exp(ln(sum(up{env=~'$env'})))", true, false},
+		{"sum(up{env=~'$env'}) or vector(0)", true, false},
+		{"topk(1, up{env=~'$env'}) or vector(0)", true, true},
+		{"histogram_quantile(0.95, sum by (le) (rate(http_duration_bucket{env=~'$env'}[5m])))", true, false},
+		{"histogram_quantile(0.95, sum by (le,env) (rate(http_duration_bucket{env=~'$env'}[5m])))", true, true},
+
 		{`up{env=~"$env"} + down{env=~"$env"}`, true, true},
 		{`sum(up{env=~"$env"})`, true, false},
 		{`round(avg(up{env=~"$env"}))`, true, false},
@@ -196,5 +208,106 @@ exclusions:
 		if len(ctx) != 1 || len(ctx[0].Result.Results) != 1 || ctx[0].Result.Results[0].Severity != want {
 			t.Errorf("%s: want one result of severity %v, got %+v", rule, want, ctx)
 		}
+	}
+}
+
+func TestMultiSelectMatcherAliases(t *testing.T) {
+	for _, name := range []string{"job", "instance"} {
+		d := Dashboard{}
+		d.Templating.List = []Template{{Name: "datasource", Type: "datasource", Query: Prometheus}, {Name: name, Multi: true}}
+		cfg := NewConfigurationFile()
+		for _, ref := range []string{"$" + name, "${" + name + "}", "[[" + name + "]]"} {
+			target := Target{Expr: fmt.Sprintf("up{%s=\"%s\"}", name, ref)}
+			dedicated := newTargetRequiredMatcherRule(name)
+			generic := newTargetMultiSelectRule(cfg)
+			failures := dedicated.fn(d, Panel{}, target).Results
+			if len(failures) != 1 || !strings.Contains(failures[0].Message, "=~") || len(generic.fn(d, Panel{}, target).Results) != 0 {
+				t.Errorf("%s: want one dedicated operator error", ref)
+			}
+			cfg.Exclusions[dedicated.Name()] = nil
+			if len(generic.fn(d, Panel{}, target).Results) != 1 {
+				t.Errorf("%s: missing generic error", ref)
+			}
+			delete(cfg.Exclusions, dedicated.Name())
+			target.Expr = fmt.Sprintf("up{%s=~\"%s\"}", name, ref)
+			if len(dedicated.fn(d, Panel{}, target).Results) != 0 {
+				t.Errorf("valid matcher rejected for %s", ref)
+			}
+		}
+	}
+}
+
+func TestMultiSelectUnnamedV2(t *testing.T) {
+	raw := strings.Replace(v2Dashboard, `"datasource": { "name": "$datasource" },`, "", 1)
+	for _, group := range []string{Prometheus, Loki} {
+		d, err := NewDashboard([]byte(strings.ReplaceAll(raw, `"group": "prometheus"`, `"group": "`+group+`"`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := d.GetPanels()[0]
+		// A mixed panel may inherit its first query's unrelated datasource.
+		other := Prometheus
+		if group == Prometheus {
+			other = Loki
+		}
+		d.Templating.List = append([]Template{{Type: "datasource", Name: "other", Query: other}}, d.Templating.List...)
+		p.Datasource = "$other"
+		got := newTargetMultiSelectRule(NewConfigurationFile()).fn(d, p, p.Targets[0])
+		if (len(got.Results) > 0) != (group == Prometheus) {
+			t.Errorf("group %s: unexpected results %+v", group, got)
+		}
+	}
+}
+
+func TestMultiSelectPanelScope(t *testing.T) {
+	cfg := NewConfigurationFile()
+	cfg.MultiSelect.WarnOnBlankAllValue = true
+	p := Panel{Type: panelTypeStat, Title: "Health", Datasource: map[string]any{"uid": "prom", "type": Prometheus}}
+	d := Dashboard{Title: "Production"}
+	d.Templating.List = []Template{{Name: "job", IncludeAll: true}}
+	target := Target{Expr: "up{job=~\"$job\"}"}
+	if len(newTargetAllValueRule(cfg).fn(d, p, target).Results) != 1 {
+		t.Error("missing All warning without a dashboard datasource")
+	}
+	stat := newTargetSingleStatRule([]ConfigurationEntry{{Panel: "Health"}})
+	if len(stat.fn(d, p, target).Results) != 1 {
+		t.Error("panel-only config should match any dashboard")
+	}
+	if len(newTargetSingleStatRule([]ConfigurationEntry{{}}).fn(d, p, target).Results) != 0 {
+		t.Error("blank panel must not opt in")
+	}
+	target.Hide = true
+	if len(stat.fn(d, p, target).Results) != 0 {
+		t.Error("hidden target should be ignored")
+	}
+	target.Hide = false
+	d.Templating.List = append(d.Templating.List, Template{Type: "datasource", Query: Prometheus})
+	p.Datasource = map[string]any{"uid": "logs", "type": Loki}
+	if len(stat.fn(d, p, target).Results) != 0 {
+		t.Error("inherited Loki datasource should be ignored")
+	}
+}
+
+func TestMultiSelectTargetIndex(t *testing.T) {
+	for _, key := range []string{"targetIdx", "targetidx"} {
+		cfg := NewConfigurationFile()
+		path := filepath.Join(t.TempDir(), ".lint")
+		if err := os.WriteFile(path, []byte("multiSelect:\n  singleValueStats:\n    - panel: Health\n      "+key+": 0\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Load(path); err != nil {
+			t.Fatal(err)
+		}
+		entry := cfg.MultiSelect.SingleValueStats[0]
+		if entry.TargetIdx != "0" || entry.IsMatch(ResultContext{Target: &Target{Idx: 1}}) {
+			t.Errorf("%s did not limit the target", key)
+		}
+	}
+}
+
+func TestNilRuleSetConfig(t *testing.T) {
+	rules := NewRuleSetWithConfig(nil)
+	if len(rules.Rules()) == 0 {
+		t.Fatal("missing default rules")
 	}
 }

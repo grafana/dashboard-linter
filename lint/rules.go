@@ -177,6 +177,9 @@ func NewRuleSet() RuleSet {
 // NewRuleSetWithConfig selects checks that depend on dashboard author intent.
 // ResultSet.Configure still applies severity changes after linting.
 func NewRuleSetWithConfig(config *ConfigurationFile) RuleSet {
+	if config == nil {
+		config = NewConfigurationFile()
+	}
 	return RuleSet{
 		rules: []Rule{
 			NewTemplateDatasourceRule(),

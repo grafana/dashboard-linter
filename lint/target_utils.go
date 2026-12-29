@@ -6,6 +6,11 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 )
 
+// Match a complete standard reference, excluding formatted and composite values.
+func referencesVariable(value, name string) bool {
+	return value == "$"+name || value == "${"+name+"}" || value == "[["+name+"]]"
+}
+
 func checkForMatcher(selector []*labels.Matcher, name string, ty labels.MatchType, value string) error {
 	var result error
 	result = fmt.Errorf("%s selector not found", name)
@@ -14,7 +19,8 @@ func checkForMatcher(selector []*labels.Matcher, name string, ty labels.MatchTyp
 		if matcher.Name != name {
 			continue
 		}
-		if matcher.Type == ty && matcher.Value == value {
+		matchesValue := matcher.Value == value || (value == "$"+name && referencesVariable(matcher.Value, name))
+		if matcher.Type == ty && matchesValue {
 			result = nil
 			break
 		}
@@ -23,7 +29,7 @@ func checkForMatcher(selector []*labels.Matcher, name string, ty labels.MatchTyp
 			result = fmt.Errorf("%s selector is %s, not %s", name, matcher.Type, ty)
 		}
 
-		if matcher.Value != value {
+		if !matchesValue {
 			result = fmt.Errorf("%s selector is %s, not %s", name, matcher.Value, value)
 		}
 	}

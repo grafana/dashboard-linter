@@ -42,6 +42,8 @@ the selected series. For example, replacing a list of production hosts with
 `target-single-stat-rule` checks visible Prometheus queries on Stat panels
 explicitly listed under `singleValueStats`. Supply an exact panel title.
 Omitting the dashboard title selects that panel title across dashboards.
+To check only one query, add a zero-based target index such as `targetIdx: 0`
+to the panel entry.
 
 For example, `avg by (region) (up{region=~"$region"})` can return a series per
 region. A Stat reducer can still show a value per series. If the intended

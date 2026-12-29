@@ -77,7 +77,7 @@ func newTargetMultiSelectRule(config *ConfigurationFile) *TargetRuleFunc {
 						continue
 					}
 					// Keep the generic check when the dedicated rule has been excluded.
-					if m.Type == labels.MatchEqual && m.Value == "$"+m.Name && (m.Name == "job" || m.Name == "instance") &&
+					if m.Type == labels.MatchEqual && referencesVariable(m.Value, m.Name) && (m.Name == "job" || m.Name == "instance") &&
 						d.targetIsPrometheus(t) && checkForMatcher(selector, m.Name, labels.MatchRegexp, "$"+m.Name) != nil &&
 						!config.excluded("target-"+m.Name+"-rule", ResultContext{Dashboard: &d, Panel: &p, Target: &t}) {
 						continue
@@ -157,36 +157,68 @@ func newTargetSingleStatRule(entries []ConfigurationEntry) *TargetRuleFunc {
 	}
 }
 
-// Only suppress the warning when the expression collapses the series.
+// An unlabelled result can be combined with another unlabelled result
+// using "or" without adding a second series. A topk(1, ...) result can
+// retain labels, so the same guarantee does not apply.
+type seriesBound int
+
+const (
+	mayReturnMany seriesBound = iota
+	atMostOne
+	atMostOneUnlabelled
+)
+
 func singleSeries(expr parser.Expr) bool {
+	return seriesCountBound(expr) != mayReturnMany
+}
+
+func seriesCountBound(expr parser.Expr) seriesBound {
 	if expr.Type() == parser.ValueTypeScalar {
-		return true
+		return atMostOneUnlabelled
 	}
 	switch e := expr.(type) {
 	case *parser.UnaryExpr:
-		return singleSeries(e.Expr)
+		return seriesCountBound(e.Expr)
 	case *parser.ParenExpr:
-		return singleSeries(e.Expr)
+		return seriesCountBound(e.Expr)
 	case *parser.AggregateExpr:
 		if e.Without || len(e.Grouping) > 0 {
-			return false
+			return mayReturnMany
 		}
 		switch e.Op {
 		case parser.TOPK, parser.BOTTOMK, parser.LIMITK:
-			n, ok := e.Param.(*parser.NumberLiteral)
-			return ok && n.Val == 1
+			if n, ok := e.Param.(*parser.NumberLiteral); ok && n.Val == 1 {
+				return atMostOne
+			}
 		case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.COUNT, parser.GROUP, parser.STDDEV, parser.STDVAR, parser.QUANTILE:
-			return true
+			return atMostOneUnlabelled
 		}
 	case *parser.BinaryExpr:
-		return singleSeries(e.LHS) && singleSeries(e.RHS) && e.Op != parser.LOR
+		left, right := seriesCountBound(e.LHS), seriesCountBound(e.RHS)
+		if left == atMostOneUnlabelled && right == atMostOneUnlabelled {
+			return atMostOneUnlabelled
+		}
+		if e.Op != parser.LOR && left != mayReturnMany && right != mayReturnMany {
+			return atMostOne
+		}
 	case *parser.Call:
 		switch e.Func.Name {
-		case "vector", "absent", "absent_over_time":
-			return true
-		case "sort", "sort_desc", "abs", "ceil", "floor", "round", "clamp", "clamp_min", "clamp_max":
-			return singleSeries(e.Args[0])
+		case "vector":
+			return atMostOneUnlabelled
+		case "absent", "absent_over_time":
+			return atMostOne
+		case "histogram_quantile":
+			// Classic histograms collapse the bucket boundary label (le).
+			buckets := e.Args[1]
+			if agg, ok := buckets.(*parser.AggregateExpr); ok && !agg.Without && len(agg.Grouping) == 1 && agg.Grouping[0] == "le" && agg.Op == parser.SUM {
+				return atMostOneUnlabelled
+			}
+			return seriesCountBound(buckets)
+		case "sort", "sort_desc", "abs", "ceil", "floor", "round", "clamp", "clamp_min", "clamp_max",
+			"sqrt", "ln", "log2", "log10", "exp", "sgn", "deg", "rad", "acos", "acosh", "asin", "asinh", "atan", "atanh",
+			"cos", "cosh", "sin", "sinh", "tan", "tanh", "timestamp", "histogram_avg", "histogram_count", "histogram_sum", "histogram_stddev", "histogram_stdvar":
+			return seriesCountBound(e.Args[0])
 		}
 	}
-	return false
+	return mayReturnMany
 }

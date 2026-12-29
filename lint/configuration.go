@@ -43,6 +43,23 @@ type ConfigurationEntry struct {
 	TargetIdx string `json:"targetIdx"`
 }
 
+// UnmarshalYAML accepts the documented targetIdx and the legacy lowercase spelling.
+func (ce *ConfigurationEntry) UnmarshalYAML(node *yaml.Node) error {
+	type entry ConfigurationEntry
+	var raw struct {
+		EntryData entry   `yaml:",inline"`
+		Index     *string `yaml:"targetIdx"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	*ce = ConfigurationEntry(raw.EntryData)
+	if raw.Index != nil {
+		ce.TargetIdx = *raw.Index
+	}
+	return nil
+}
+
 func (cre *ConfigurationRuleEntries) AddEntry(e ConfigurationEntry) {
 	cre.Entries = append(cre.Entries, e)
 }
