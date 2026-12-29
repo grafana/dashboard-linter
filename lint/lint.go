@@ -30,6 +30,7 @@ type Template struct {
 	Query      string             `json:"-"`
 	Datasource interface{}        `json:"datasource,omitempty"`
 	Multi      bool               `json:"multi"`
+	IncludeAll bool               `json:"includeAll,omitempty"`
 	AllValue   string             `json:"allValue,omitempty"`
 	Current    RawTemplateValue   `json:"current"`
 	Options    []RawTemplateValue `json:"options"`
@@ -52,6 +53,7 @@ func (t *Template) UnmarshalJSON(buf []byte) error {
 		Query      interface{}        `json:"query"`
 		Datasource interface{}        `json:"datasource,omitempty"`
 		Multi      bool               `json:"multi"`
+		IncludeAll bool               `json:"includeAll,omitempty"`
 		AllValue   string             `json:"allValue"`
 		Current    RawTemplateValue   `json:"current"`
 		Options    []RawTemplateValue `json:"options"`
@@ -66,6 +68,7 @@ func (t *Template) UnmarshalJSON(buf []byte) error {
 	t.Type = raw.Type
 	t.Datasource = raw.Datasource
 	t.Multi = raw.Multi
+	t.IncludeAll = raw.IncludeAll
 	t.AllValue = raw.AllValue
 	t.Current = raw.Current
 	t.Options = raw.Options

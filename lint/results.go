@@ -35,9 +35,17 @@ type TargetRuleResults struct {
 }
 
 func (r *TargetRuleResults) AddError(d Dashboard, p Panel, t Target, message string) {
+	r.add(d, p, t, Error, message)
+}
+
+func (r *TargetRuleResults) AddWarning(d Dashboard, p Panel, t Target, message string) {
+	r.add(d, p, t, Warning, message)
+}
+
+func (r *TargetRuleResults) add(d Dashboard, p Panel, t Target, severity Severity, message string) {
 	r.Results = append(r.Results, TargetResult{
 		Result: Result{
-			Severity: Error,
+			Severity: severity,
 			Message:  fmt.Sprintf("Dashboard '%s', panel '%s', target idx '%d' %s", d.Title, p.Title, t.Idx, message),
 		},
 	})

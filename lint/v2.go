@@ -164,6 +164,7 @@ func templateFromV2(v dashv2.DashboardVariableKind) (Template, bool) {
 			Name:       s.Name,
 			Label:      deref(s.Label),
 			Multi:      s.Multi,
+			IncludeAll: s.IncludeAll,
 			AllValue:   deref(s.AllValue),
 			Refresh:    refreshFromV2(s.Refresh),
 			Query:      stringFromQuerySpec(s.Query, "query"),
@@ -172,18 +173,19 @@ func templateFromV2(v dashv2.DashboardVariableKind) (Template, bool) {
 	case v.DatasourceVariableKind != nil:
 		s := v.DatasourceVariableKind.Spec
 		return Template{
-			Type:     "datasource",
-			Name:     s.Name,
-			Label:    deref(s.Label),
-			Multi:    s.Multi,
-			AllValue: deref(s.AllValue),
-			Refresh:  refreshFromV2(s.Refresh),
+			Type:       "datasource",
+			Name:       s.Name,
+			Label:      deref(s.Label),
+			Multi:      s.Multi,
+			IncludeAll: s.IncludeAll,
+			AllValue:   deref(s.AllValue),
+			Refresh:    refreshFromV2(s.Refresh),
 			// The datasource type drives prometheus/loki detection in the rules.
 			Query: s.PluginId,
 		}, true
 	case v.CustomVariableKind != nil:
 		s := v.CustomVariableKind.Spec
-		return Template{Type: "custom", Name: s.Name, Label: deref(s.Label), Multi: s.Multi, AllValue: deref(s.AllValue), Query: s.Query}, true
+		return Template{Type: "custom", Name: s.Name, Label: deref(s.Label), Multi: s.Multi, IncludeAll: s.IncludeAll, AllValue: deref(s.AllValue), Query: s.Query}, true
 	case v.IntervalVariableKind != nil:
 		s := v.IntervalVariableKind.Spec
 		return Template{Type: "interval", Name: s.Name, Label: deref(s.Label), Query: s.Query}, true

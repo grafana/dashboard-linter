@@ -69,7 +69,7 @@ var lintCmd = &cobra.Command{
 		config.Verbose = lintVerboseFlag
 		config.Autofix = lintAutofixFlag
 
-		rules := lint.NewRuleSet()
+		rules := lint.NewRuleSetWithConfig(config)
 		results, err := rules.Lint([]lint.Dashboard{dashboard})
 		if err != nil {
 			return fmt.Errorf("failed to lint dashboard: %v", err)

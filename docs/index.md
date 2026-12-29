@@ -80,6 +80,9 @@ The linter implements the following rules:
 * [target-rate-interval-rule](./rules/target-rate-interval-rule.md) - Checks that each target uses $__rate_interval.
 * [target-job-rule](./rules/target-job-rule.md) - Checks that every PromQL query has a job matcher.
 * [target-instance-rule](./rules/target-instance-rule.md) - Checks that every PromQL query has a instance matcher.
+* [target-multiselect-rule](./rules/target-multiselect-rule.md) - Checks PromQL matcher operators for multi-select and Include All variables.
+* [target-all-value-rule](./rules/target-multiselect-rule.md#all-expansion) - Optionally warns when All enumerates every option.
+* [target-single-stat-rule](./rules/target-multiselect-rule.md#single-value-stat-panels) - Optionally checks whether a Stat query may return several series.
 * `target-counter-agg-rule` - Checks that any counter metric (ending in _total) is aggregated with rate, irate, or increase.
 * `uneditable-dashboard` - Checks that the dashboard is not editable.
 * `v2-required-fields-rule` - Checks that v2 dashboards include all required spec fields.

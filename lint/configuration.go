@@ -11,10 +11,17 @@ import (
 // ConfigurationFile contains a map for rule exclusions, and warnings, where the key is the
 // rule name to be excluded or downgraded to a warning
 type ConfigurationFile struct {
-	Exclusions map[string]*ConfigurationRuleEntries `yaml:"exclusions"`
-	Warnings   map[string]*ConfigurationRuleEntries `yaml:"warnings"`
-	Verbose    bool                                 `yaml:"-"`
-	Autofix    bool                                 `yaml:"-"`
+	Exclusions  map[string]*ConfigurationRuleEntries `yaml:"exclusions"`
+	Warnings    map[string]*ConfigurationRuleEntries `yaml:"warnings"`
+	MultiSelect MultiSelectConfig                    `yaml:"multiSelect"`
+	Verbose     bool                                 `yaml:"-"`
+	Autofix     bool                                 `yaml:"-"`
+}
+
+// MultiSelectConfig enables the two advisory checks independently.
+type MultiSelectConfig struct {
+	WarnOnBlankAllValue bool                 `yaml:"warnOnBlankAllValue"`
+	SingleValueStats    []ConfigurationEntry `yaml:"singleValueStats"`
 }
 
 type ConfigurationRuleEntries struct {
@@ -59,28 +66,25 @@ func (ce *ConfigurationEntry) IsMatch(r ResultContext) bool {
 	return true
 }
 
-func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
-	{
-		exclusions, ok := cf.Exclusions[res.Rule.Name()]
-		matched := false
-		if exclusions != nil {
-			for _, ce := range exclusions.Entries {
-				if ce.IsMatch(res) {
-					matched = true
-				}
-			}
-			if len(exclusions.Entries) == 0 {
-				matched = true
-			}
-		} else if ok {
-			matched = true
+func (cf *ConfigurationFile) excluded(name string, res ResultContext) bool {
+	exclusions, ok := cf.Exclusions[name]
+	if exclusions == nil || len(exclusions.Entries) == 0 {
+		return ok
+	}
+	for _, entry := range exclusions.Entries {
+		if entry.IsMatch(res) {
+			return true
 		}
-		if matched {
-			for i, r := range res.Result.Results {
-				r.Severity = Exclude
-				r.Message += " (Excluded)"
-				res.Result.Results[i] = r
-			}
+	}
+	return false
+}
+
+func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
+	if cf.excluded(res.Rule.Name(), res) {
+		for i, r := range res.Result.Results {
+			r.Severity = Exclude
+			r.Message += " (Excluded)"
+			res.Result.Results[i] = r
 		}
 	}
 
