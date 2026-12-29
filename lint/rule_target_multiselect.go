@@ -6,6 +6,7 @@ import (
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
+	"github.com/prometheus/prometheus/schema"
 )
 
 // Prefer the target's datasource over the dashboard default on mixed dashboards.
@@ -16,15 +17,30 @@ func multiSelectExpr(d Dashboard, p Panel, t Target) parser.Expr {
 	if t.Datasource == nil {
 		t.Datasource = p.Datasource
 	}
-	if plugin, ok := targetPlugin(d, t); ok {
-		if plugin != Prometheus {
+	plugin, resolved := targetPlugin(d, t)
+	if !resolved {
+		// A classic reference can specify the plugin type without a UID.
+		// GetDataSource requires a UID for the separate portability checks.
+		ref, _ := t.Datasource.(map[string]any)
+		plugin, _ = ref["type"].(string)
+	}
+	// Exported dashboards may reference a datasource input instead of a template.
+	if plugin == "" && len(d.Inputs) > 0 {
+		if ds, err := t.GetDataSource(); err == nil && strings.HasPrefix(ds.UID, "$") {
+			name := getTemplateVariableName(ds.UID)
+			for _, input := range d.Inputs {
+				if input.Type == datasourceTemplateType && input.Name == name && input.PluginID != "" {
+					plugin = input.PluginID
+					break
+				}
+			}
+		}
+	}
+	if plugin == "" {
+		if !d.targetIsPrometheus(t) {
 			return nil
 		}
-	} else if ds, err := t.GetDataSource(); err == nil && ds.Type != "" {
-		if ds.Type != Prometheus {
-			return nil
-		}
-	} else if !d.targetIsPrometheus(t) {
+	} else if plugin != Prometheus {
 		return nil
 	}
 	// target-promql-rule owns syntax errors.
@@ -77,8 +93,8 @@ func newTargetMultiSelectRule(config *ConfigurationFile) *TargetRuleFunc {
 						continue
 					}
 					// Keep the generic check when the dedicated rule has been excluded.
-					if m.Type == labels.MatchEqual && referencesVariable(m.Value, m.Name) && (m.Name == "job" || m.Name == "instance") &&
-						d.targetIsPrometheus(t) && checkForMatcher(selector, m.Name, labels.MatchRegexp, "$"+m.Name) != nil &&
+					if (m.Name == "job" || m.Name == "instance") &&
+						d.targetIsPrometheus(t) && requiredMatcherConflict(selector, m.Name) == m &&
 						!config.excluded("target-"+m.Name+"-rule", ResultContext{Dashboard: &d, Panel: &p, Target: &t}) {
 						continue
 					}
@@ -139,7 +155,7 @@ func newTargetSingleStatRule(entries []ConfigurationEntry) *TargetRuleFunc {
 					continue
 				}
 				expr := multiSelectExpr(d, p, t)
-				if expr == nil || singleSeries(expr) {
+				if expr == nil || seriesCountBound(expr, t.Instant == true && t.Range != true) != mayReturnMany {
 					return r
 				}
 				for _, selector := range parser.ExtractSelectors(expr) {
@@ -168,37 +184,58 @@ const (
 	atMostOneUnlabelled
 )
 
-func singleSeries(expr parser.Expr) bool {
-	return seriesCountBound(expr) != mayReturnMany
-}
-
-func seriesCountBound(expr parser.Expr) seriesBound {
+func seriesCountBound(expr parser.Expr, instantOnly bool) seriesBound {
 	if expr.Type() == parser.ValueTypeScalar {
 		return atMostOneUnlabelled
 	}
 	switch e := expr.(type) {
+	case *parser.SubqueryExpr:
+		// Subqueries evaluate across steps even within an instant query.
+		return seriesCountBound(e.Expr, false)
 	case *parser.UnaryExpr:
-		return seriesCountBound(e.Expr)
+		return seriesCountBound(e.Expr, instantOnly)
 	case *parser.ParenExpr:
-		return seriesCountBound(e.Expr)
+		return seriesCountBound(e.Expr, instantOnly)
 	case *parser.AggregateExpr:
-		if e.Without || len(e.Grouping) > 0 {
-			return mayReturnMany
-		}
-		switch e.Op {
-		case parser.TOPK, parser.BOTTOMK, parser.LIMITK:
-			if n, ok := e.Param.(*parser.NumberLiteral); ok && n.Val == 1 {
+		// count_values adds a label whose value can vary across range steps.
+		if e.Op == parser.COUNT_VALUES {
+			if instantOnly && seriesCountBound(e.Expr, true) != mayReturnMany {
 				return atMostOne
 			}
-		case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.COUNT, parser.GROUP, parser.STDDEV, parser.STDVAR, parser.QUANTILE:
+			return mayReturnMany
+		}
+		if e.Without || len(e.Grouping) > 0 {
+			return seriesCountBound(e.Expr, instantOnly)
+		}
+		switch e.Op {
+		case parser.LIMIT_RATIO:
+			return seriesCountBound(e.Expr, instantOnly)
+		case parser.TOPK, parser.BOTTOMK, parser.LIMITK:
+			// Across range steps the winning series can change even with k=1.
+			input := seriesCountBound(e.Expr, instantOnly)
+			if n, ok := e.Param.(*parser.NumberLiteral); instantOnly && ok && n.Val == 1 && input == mayReturnMany {
+				return atMostOne
+			}
+			return input
+		}
+		if reducesToOnePerGroup(e.Op) {
 			return atMostOneUnlabelled
 		}
 	case *parser.BinaryExpr:
-		left, right := seriesCountBound(e.LHS), seriesCountBound(e.RHS)
+		left := seriesCountBound(e.LHS, instantOnly)
+		// Set filters retain a subset of the left operand with its labels intact.
+		if e.Op == parser.LAND || e.Op == parser.LUNLESS {
+			return left
+		}
+		right := seriesCountBound(e.RHS, instantOnly)
 		if left == atMostOneUnlabelled && right == atMostOneUnlabelled {
 			return atMostOneUnlabelled
 		}
-		if e.Op != parser.LOR && left != mayReturnMany && right != mayReturnMany {
+		// With empty on(), an instant union returns the right side only
+		// when the left is empty. Across steps both label sets may appear.
+		match := e.VectorMatching
+		fallback := instantOnly && match != nil && match.On && len(match.MatchingLabels) == 0
+		if (e.Op != parser.LOR || fallback) && left != mayReturnMany && right != mayReturnMany {
 			return atMostOne
 		}
 	case *parser.Call:
@@ -206,19 +243,75 @@ func seriesCountBound(expr parser.Expr) seriesBound {
 		case "vector":
 			return atMostOneUnlabelled
 		case "absent", "absent_over_time":
-			return atMostOne
-		case "histogram_quantile":
-			// Classic histograms collapse the bucket boundary label (le).
-			buckets := e.Args[1]
-			if agg, ok := buckets.(*parser.AggregateExpr); ok && !agg.Without && len(agg.Grouping) == 1 && agg.Grouping[0] == "le" && agg.Op == parser.SUM {
+			return absentSeriesBound(e.Args[0])
+		case "label_replace", "label_join":
+			// These functions can add labels, but cannot add series.
+			if seriesCountBound(e.Args[0], instantOnly) != mayReturnMany {
+				return atMostOne
+			}
+		case "hour", "minute", "month", "year", "day_of_month", "day_of_week", "day_of_year", "days_in_month":
+			if len(e.Args) == 0 { // Defaults to vector(time()).
 				return atMostOneUnlabelled
 			}
-			return seriesCountBound(buckets)
-		case "sort", "sort_desc", "abs", "ceil", "floor", "round", "clamp", "clamp_min", "clamp_max",
+			return seriesCountBound(e.Args[0], instantOnly)
+		case "histogram_quantile", "histogram_fraction":
+			// Classic histograms collapse the bucket boundary label (le).
+			buckets := e.Args[len(e.Args)-1]
+			for {
+				paren, ok := buckets.(*parser.ParenExpr)
+				if !ok {
+					break
+				}
+				buckets = paren.Expr
+			}
+			if agg, ok := buckets.(*parser.AggregateExpr); ok && !agg.Without && len(agg.Grouping) == 1 && agg.Grouping[0] == "le" && reducesToOnePerGroup(agg.Op) {
+				return atMostOneUnlabelled
+			}
+			return seriesCountBound(buckets, instantOnly)
+		case "sort", "sort_desc", "sort_by_label", "sort_by_label_desc", "abs", "ceil", "floor", "round", "clamp", "clamp_min", "clamp_max",
 			"sqrt", "ln", "log2", "log10", "exp", "sgn", "deg", "rad", "acos", "acosh", "asin", "asinh", "atan", "atanh",
 			"cos", "cosh", "sin", "sinh", "tan", "tanh", "timestamp", "histogram_avg", "histogram_count", "histogram_sum", "histogram_stddev", "histogram_stdvar":
-			return seriesCountBound(e.Args[0])
+			return seriesCountBound(e.Args[0], instantOnly)
+		}
+		// Per-series range functions preserve the input series bound.
+		// The matrix is the second argument of quantile_over_time.
+		for _, arg := range e.Args {
+			if arg.Type() == parser.ValueTypeMatrix {
+				return seriesCountBound(arg, false)
+			}
 		}
 	}
 	return mayReturnMany
+}
+
+// Prometheus derives absent labels only from equality matchers on a
+// direct selector. Aggregates and other expressions produce no labels.
+func absentSeriesBound(arg parser.Expr) seriesBound {
+	for {
+		switch e := arg.(type) {
+		case *parser.ParenExpr:
+			arg = e.Expr
+		case *parser.MatrixSelector:
+			arg = e.VectorSelector
+		case *parser.VectorSelector:
+			for _, m := range e.LabelMatchers {
+				if m.Type == labels.MatchEqual && m.Value != "" && !schema.IsMetadataLabel(m.Name) {
+					return atMostOne
+				}
+			}
+			return atMostOneUnlabelled
+		default:
+			return atMostOneUnlabelled
+		}
+	}
+}
+
+// Ranking operators retain input labels and count_values adds a label.
+// Only reducing aggregations guarantee one output per grouping key.
+func reducesToOnePerGroup(op parser.ItemType) bool {
+	switch op {
+	case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.COUNT, parser.GROUP, parser.STDDEV, parser.STDVAR, parser.QUANTILE:
+		return true
+	}
+	return false
 }

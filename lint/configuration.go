@@ -122,6 +122,9 @@ func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
 		}
 		if matched {
 			for i, r := range res.Result.Results {
+				if r.Severity != Error {
+					continue
+				}
 				r.Severity = Warning
 				res.Result.Results[i] = r
 			}

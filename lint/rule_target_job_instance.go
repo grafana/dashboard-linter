@@ -3,7 +3,6 @@ package lint
 import (
 	"fmt"
 
-	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 )
 
@@ -29,7 +28,7 @@ func newTargetRequiredMatcherRule(matcher string) *TargetRuleFunc {
 			}
 
 			for _, selector := range parser.ExtractSelectors(node) {
-				if err := checkForMatcher(selector, matcher, labels.MatchRegexp, fmt.Sprintf("$%s", matcher)); err != nil {
+				if err := checkRequiredMatcher(selector, matcher); err != nil {
 					r.AddError(d, p, t, fmt.Sprintf("invalid PromQL query '%s': %v", t.Expr, err))
 				}
 			}

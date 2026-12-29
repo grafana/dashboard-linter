@@ -15,7 +15,9 @@ for single-value variables without All.
 
 The [job and instance rules](../index.md#job-and-instance-template-variables)
 remain independently configurable. The generic checks defer to those rules
-when they already report the same problem.
+when they already report the same problem. A negative matcher needs
+`!~` to preserve negation. The dedicated rules separately require positive
+job and instance filters.
 
 ## Optional warnings
 
@@ -49,6 +51,9 @@ For example, `avg by (region) (up{region=~"$region"})` can return a series per
 region. A Stat reducer can still show a value per series. If the intended
 result is one average across all matching series, use
 `avg(up{region=~"$region"})`.
+
+For range queries, `topk(1, ...)` can select different series at different
+steps. Only an instant-only query guarantees a single winner.
 
 The check estimates series counts from the PromQL expression. It cannot
 predict actual label values, panel transformations or the combined output of

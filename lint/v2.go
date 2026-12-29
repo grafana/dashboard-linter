@@ -120,7 +120,10 @@ func panelFromV2(ps dashv2.DashboardPanelSpec) (Panel, error) {
 func targetsFromV2(queries []dashv2.DashboardPanelQueryKind) []Target {
 	var targets []Target
 	for _, q := range queries {
+		instant, _ := q.Spec.Query.Spec["instant"].(bool)
+		isRange, _ := q.Spec.Query.Spec["range"].(bool)
 		targets = append(targets, Target{
+			Instant: instant, Range: isRange,
 			RefId:      q.Spec.RefId,
 			Hide:       q.Spec.Hidden,
 			Expr:       stringFromQuerySpec(q.Spec.Query, "expr"),

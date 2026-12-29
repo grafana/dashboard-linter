@@ -174,6 +174,10 @@ func GetDataSource(raw interface{}) (Datasource, error) {
 // Target is a deliberately incomplete representation of the Dashboard -> Panel -> Target type in grafana.
 // The properties which are extracted from JSON are only those used for linting purposes.
 type Target struct {
+	// Query modes are booleans in Prometheus, but other plugins use these
+	// keys for their own data, such as a spreadsheet range.
+	Instant    any         `json:"instant,omitempty"`
+	Range      any         `json:"range,omitempty"`
 	Idx        int         `json:"-"` // This is the only (best?) way to uniquely identify a target, it is set by GetPanels
 	Datasource interface{} `json:"datasource,omitempty"`
 	Expr       string      `json:"expr,omitempty"`
