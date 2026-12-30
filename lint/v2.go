@@ -147,8 +147,9 @@ func datasourceFromV2(q dashv2.DashboardDataQueryKind) interface{} {
 
 func templatesFromV2(vars []dashv2.DashboardVariableKind) []Template {
 	var templates []Template
-	for _, v := range vars {
+	for i, v := range vars {
 		if t, ok := templateFromV2(v); ok {
+			t.v2Index = i
 			templates = append(templates, t)
 		}
 	}

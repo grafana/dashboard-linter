@@ -34,6 +34,7 @@ type Template struct {
 	Current    RawTemplateValue   `json:"current"`
 	Options    []RawTemplateValue `json:"options"`
 	Refresh    int                `json:"refresh"`
+	v2Index    int                // Index in spec.variables before unsupported kinds are skipped.
 	// If you add properties here don't forget to add them to the raw struct, and assign them from raw to actual in UnmarshalJSON below!
 }
 

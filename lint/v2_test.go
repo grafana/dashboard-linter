@@ -175,7 +175,8 @@ func TestLintV2Dashboard(t *testing.T) {
 	// the rule. Flip the fixture's query var to onDashboardLoad (-> 1) and the
 	// on-time-range rule must now fire, proving the mapping distinguishes pass/fail.
 	t.Run("mapped Refresh is consumed by the on-time-range rule", func(t *testing.T) {
-		load := strings.Replace(v2Dashboard, `"onTimeRangeChanged"`, `"onDashboardLoad"`, 1)
+		original := strings.Replace(v2Dashboard, `"variables": [`, `"variables": [{"kind":"UnknownVariable"},`, 1)
+		load := strings.Replace(original, `"onTimeRangeChanged"`, `"onDashboardLoad"`, 1)
 		d, err := NewDashboard([]byte(load))
 		require.NoError(t, err)
 		rs := NewRuleSet()
@@ -183,5 +184,10 @@ func TestLintV2Dashboard(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, ruleHasError(results, "template-on-time-change-reload-rule"),
 			"on-time-range rule should fire for an onDashboardLoad query variable")
+
+		fixed, err := results.AutoFixJSON(d, []byte(load))
+		require.NoError(t, err)
+		want := strings.Replace(original, `"editable": true`, `"editable": false`, 1)
+		assert.JSONEq(t, want, string(fixed))
 	})
 }

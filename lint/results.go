@@ -1,9 +1,15 @@
 package lint
 
 import (
+	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
+
+	dashv2 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v2"
+	"github.com/grafana/jsonparser"
 )
 
 var ResultSuccess = Result{
@@ -221,4 +227,64 @@ func (rs *ResultSet) AutoFix(d *Dashboard) int {
 		}
 	}
 	return changes
+}
+
+// AutoFixJSON applies built-in fixes to the original JSON, returning nil if nothing changed.
+// Dashboard only models fields needed for linting, so re-encoding it would lose other fields.
+func (rs *ResultSet) AutoFixJSON(d Dashboard, data []byte) ([]byte, error) {
+	fixed := d
+	fixed.Templating.List = slices.Clone(d.Templating.List)
+	remaining := rs.AutoFix(&fixed)
+	if remaining == 0 {
+		return nil, nil
+	}
+
+	var root []string
+	if d.Spec != nil {
+		root = []string{"spec"}
+	}
+	set := func(value any, path ...string) error {
+		path = append(root, path...)
+		// Set can create missing ancestors. Only a missing refresh field is expected.
+		check := path
+		if path[len(path)-1] == "refresh" {
+			check = path[:len(path)-1]
+		}
+		if _, kind, _, err := jsonparser.Get(data, check...); err != nil || kind == jsonparser.Null {
+			return fmt.Errorf("invalid dashboard path %v", check)
+		}
+		b, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		data, err = jsonparser.Set(data, b, path...)
+		remaining--
+		return err
+	}
+	if fixed.Editable != d.Editable {
+		if err := set(fixed.Editable, "editable"); err != nil {
+			return nil, err
+		}
+	}
+	for i, t := range fixed.Templating.List {
+		if t.Refresh == d.Templating.List[i].Refresh {
+			continue
+		}
+		var err error
+		if d.Spec != nil && isV2APIVersion(d.APIVersion) {
+			err = set(dashv2.DashboardVariableRefreshOnTimeRangeChanged, "variables", fmt.Sprintf("[%d]", t.v2Index), "spec", "refresh")
+		} else {
+			err = set(t.Refresh, "templating", "list", fmt.Sprintf("[%d]", i), "refresh")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if remaining != 0 {
+		return nil, fmt.Errorf("could not apply %d fixes to dashboard JSON", remaining)
+	}
+	if !jsontext.Value(data).IsValid() {
+		return nil, fmt.Errorf("fixed dashboard contains invalid JSON or duplicate keys")
+	}
+	return data, nil
 }
