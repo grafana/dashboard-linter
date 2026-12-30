@@ -1,7 +1,9 @@
 package lint
 
 import (
+	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"strings"
 )
@@ -58,7 +60,7 @@ func (t *Template) UnmarshalJSON(buf []byte) error {
 		Options    []RawTemplateValue `json:"options"`
 		Refresh    int                `json:"refresh"`
 	}
-	if err := json.Unmarshal(buf, &raw); err != nil {
+	if err := unmarshalExact(buf, &raw); err != nil {
 		return err
 	}
 
@@ -292,6 +294,8 @@ type Dashboard struct {
 	// to avoid false positives from empty/zero-value fields.
 	V2ParseError    bool   `json:"-"`
 	V2ParseErrorMsg string `json:"-"`
+
+	source *[]byte // Original JSON. The pointer identifies the dashboard, as titles need not be unique.
 }
 
 // GetPanels returns the all panels whether they are nested in the (now deprecated) "rows" property or
@@ -329,9 +333,20 @@ func (d *Dashboard) Marshal() ([]byte, error) {
 	return json.Marshal(d)
 }
 
+// unmarshalExact is json.Unmarshal with case-sensitive names, which is how Grafana reads dashboards.
+func unmarshalExact(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, json.DefaultOptionsV1(), jsonv2.MatchCaseInsensitiveNames(false))
+}
+
 func NewDashboard(buf []byte) (Dashboard, error) {
+	dash, err := parseDashboard(buf)
+	dash.source = new(bytes.Clone(buf))
+	return dash, err
+}
+
+func parseDashboard(buf []byte) (Dashboard, error) {
 	var dash Dashboard
-	if err := json.Unmarshal(buf, &dash); err != nil {
+	if err := unmarshalExact(buf, &dash); err != nil {
 		return dash, err
 	}
 	// Support kubernetes flavored dashboards
@@ -346,7 +361,7 @@ func NewDashboard(buf []byte) (Dashboard, error) {
 				return dash, fmt.Errorf("unsupported apiVersion")
 			}
 		}
-		if err := json.Unmarshal(dash.Spec, &dash); err != nil {
+		if err := unmarshalExact(dash.Spec, &dash); err != nil {
 			return dash, err
 		}
 		dash.APIVersion = apiVersion // preserve the original APIVersion

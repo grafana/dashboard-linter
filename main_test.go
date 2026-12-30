@@ -35,3 +35,34 @@ func TestLintFixPreservesDashboard(t *testing.T) {
 		require.JSONEq(t, want, string(got))
 	}
 }
+
+func TestLintFixHonorsExclusions(t *testing.T) {
+	oldFix, oldConfig, oldStrict := lintAutofixFlag, lintConfigFlag, lintStrictFlag
+	t.Cleanup(func() { lintAutofixFlag, lintConfigFlag, lintStrictFlag = oldFix, oldConfig, oldStrict })
+	lintAutofixFlag, lintConfigFlag, lintStrictFlag = true, "", true
+
+	dir := t.TempDir()
+	const config = `exclusions:
+  uneditable-dashboard:
+    entries:
+      - dashboard: Test
+  template-datasource-rule:
+warnings:
+  uneditable-dashboard:
+  template-on-time-change-reload-rule:
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".lint"), []byte(config), 0600))
+	filename := filepath.Join(dir, "dashboard.json")
+	const dashboard = `{
+		"title": "Test", "editable": true,
+		"templating": {"list": [{"type": "query", "name": "job", "query": "up"%s}]}
+	}`
+	require.NoError(t, os.WriteFile(filename, fmt.Appendf(nil, dashboard, ""), 0600))
+	want := fmt.Sprintf(dashboard, `, "refresh": 2`)
+	for range 2 {
+		require.NoError(t, lintCmd.RunE(lintCmd, []string{filename}))
+		got, err := os.ReadFile(filename)
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(got))
+	}
+}

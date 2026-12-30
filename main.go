@@ -73,8 +73,9 @@ var lintCmd = &cobra.Command{
 			return fmt.Errorf("failed to lint dashboard: %v", err)
 		}
 
+		results.Configure(config)
 		if config.Autofix {
-			fixed, err := results.AutoFixJSON(dashboard, buf)
+			fixed, err := results.AutoFixJSON(dashboard)
 			if err != nil {
 				return fmt.Errorf("failed to fix dashboard: %w", err)
 			}
@@ -85,7 +86,6 @@ var lintCmd = &cobra.Command{
 			}
 		}
 
-		results.Configure(config)
 		results.ReportByRule()
 
 		if lintStrictFlag && results.MaximumSeverity() >= lint.Warning {

@@ -185,7 +185,7 @@ func TestLintV2Dashboard(t *testing.T) {
 		assert.True(t, ruleHasError(results, "template-on-time-change-reload-rule"),
 			"on-time-range rule should fire for an onDashboardLoad query variable")
 
-		fixed, err := results.AutoFixJSON(d, []byte(load))
+		fixed, err := results.AutoFixJSON(d)
 		require.NoError(t, err)
 		want := strings.Replace(original, `"editable": true`, `"editable": false`, 1)
 		assert.JSONEq(t, want, string(fixed))
