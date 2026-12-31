@@ -77,6 +77,7 @@ var lintCmd = &cobra.Command{
 		if config.Autofix {
 			fixed, err := results.AutoFixJSON(dashboard)
 			if err != nil {
+				results.ReportByRule()
 				return fmt.Errorf("failed to fix dashboard: %w", err)
 			}
 			if fixed != nil {

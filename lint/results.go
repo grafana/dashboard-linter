@@ -243,7 +243,7 @@ func (rs *ResultSet) AutoFix(d *Dashboard) int {
 	return len(fixes)
 }
 
-// AutoFixJSON applies built-in fixes to the JSON that d was created from, returning nil if nothing changed.
+// AutoFixJSON applies built-in fixes to the JSON that d was created from, returning nil if there is nothing to fix.
 // Dashboard only models fields needed for linting, so re-encoding it would lose other fields.
 func (rs *ResultSet) AutoFixJSON(d Dashboard) ([]byte, error) {
 	fixes := rs.fixes(d)
@@ -302,6 +302,7 @@ func (rs *ResultSet) AutoFixJSON(d Dashboard) ([]byte, error) {
 		}
 		var err error
 		if original.Spec != nil && isV2APIVersion(original.APIVersion) {
+			// The built-in rule only sets 2. Any other value fails the check below.
 			err = set(dashv2.DashboardVariableRefreshOnTimeRangeChanged, "variables", fmt.Sprintf("[%d]", t.v2Index), "spec", "refresh")
 		} else {
 			err = set(refresh, "templating", "list", fmt.Sprintf("[%d]", i), "refresh")
