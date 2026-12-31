@@ -1,9 +1,16 @@
 package lint
 
 import (
+	"bytes"
+	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"os"
+	"reflect"
 	"sort"
+
+	dashv2 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v2"
+	"github.com/grafana/jsonparser"
 )
 
 var ResultSuccess = Result{
@@ -166,8 +173,8 @@ func (rs *ResultSet) MaximumSeverity() Severity {
 	retVal := Success
 	for _, res := range rs.results {
 		for _, r := range res.Result.Results {
-			if r.Severity > retVal {
-				retVal = r.Severity
+			if r.Severity != Fixed {
+				retVal = max(retVal, r.Severity)
 			}
 		}
 	}
@@ -208,17 +215,115 @@ func (rs *ResultSet) ReportByRule() {
 	}
 }
 
-func (rs *ResultSet) AutoFix(d *Dashboard) int {
-	changes := 0
-	for _, r := range rs.results {
-		for i, fixableResult := range r.Result.Results {
-			if fixableResult.Fix != nil {
-				// Fix is only present when something can be fixed
-				fixableResult.Fix(d)
-				changes++
-				r.Result.Results[i].Severity = Fixed
+// fixes returns the results that can be fixed in d. Dashboards that were not created by
+// NewDashboard have no identity, so they share the fixes of all such dashboards.
+func (rs *ResultSet) fixes(d Dashboard) []*FixableResult {
+	var fixes []*FixableResult
+	for _, rc := range rs.results {
+		if rc.Dashboard != nil && rc.Dashboard.source != d.source {
+			continue
+		}
+		for i := range rc.Result.Results {
+			if r := &rc.Result.Results[i]; r.Fix != nil && r.Severity != Exclude {
+				fixes = append(fixes, r)
 			}
 		}
 	}
-	return changes
+	return fixes
+}
+
+// AutoFix applies the fixes found for d, and returns how many were applied.
+// d must be the linted dashboard or a copy of it, not one parsed again from the same JSON.
+func (rs *ResultSet) AutoFix(d *Dashboard) int {
+	fixes := rs.fixes(*d)
+	for _, r := range fixes {
+		r.Fix(d)
+		r.Severity = Fixed
+	}
+	return len(fixes)
+}
+
+// AutoFixJSON applies built-in fixes to the JSON that d was created from, returning nil if there is nothing to fix.
+// Dashboard only models fields needed for linting, so re-encoding it would lose other fields.
+func (rs *ResultSet) AutoFixJSON(d Dashboard) ([]byte, error) {
+	fixes := rs.fixes(d)
+	if len(fixes) == 0 {
+		return nil, nil
+	}
+	if d.source == nil {
+		return nil, fmt.Errorf("not writing fixes: dashboard was not created by NewDashboard")
+	}
+	data := bytes.Clone(*d.source) // jsonparser.Set can write to its input.
+	if !jsontext.Value(data).IsValid() {
+		return nil, fmt.Errorf("not writing fixes: check the dashboard for duplicate keys or invalid UTF-8")
+	}
+	original, err := parseDashboard(data)
+	if err != nil {
+		return nil, err
+	}
+	fixed, err := parseDashboard(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range fixes {
+		r.Fix(&fixed)
+	}
+
+	var root []string
+	if original.Spec != nil {
+		root = []string{"spec"}
+	}
+	set := func(value any, path ...string) error {
+		path = append(root, path...)
+		// Set can create missing ancestors. Only a missing refresh field is expected.
+		check := path
+		if path[len(path)-1] == "refresh" {
+			check = path[:len(path)-1]
+		}
+		if _, kind, _, err := jsonparser.Get(data, check...); err != nil || kind == jsonparser.Null {
+			return fmt.Errorf("not writing fixes: invalid dashboard path %v", check)
+		}
+		b, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		data, err = jsonparser.Set(data, b, path...)
+		return err
+	}
+	if fixed.Editable != original.Editable {
+		if err := set(fixed.Editable, "editable"); err != nil {
+			return nil, err
+		}
+	}
+	for i, t := range original.Templating.List[:min(len(original.Templating.List), len(fixed.Templating.List))] {
+		refresh := fixed.Templating.List[i].Refresh
+		if refresh == t.Refresh {
+			continue
+		}
+		var err error
+		if original.Spec != nil && isV2APIVersion(original.APIVersion) {
+			// The built-in rule only sets 2. Any other value fails the check below.
+			err = set(dashv2.DashboardVariableRefreshOnTimeRangeChanged, "variables", fmt.Sprintf("[%d]", t.v2Index), "spec", "refresh")
+		} else {
+			err = set(refresh, "templating", "list", fmt.Sprintf("[%d]", i), "refresh")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Fixes can change fields that are not written above, and the generated v2 types still
+	// match names case-insensitively, so check that the result reads back as the fixed dashboard.
+	written, err := parseDashboard(data)
+	if err != nil {
+		return nil, fmt.Errorf("not writing fixes: %w", err)
+	}
+	written.Spec = fixed.Spec // Raw JSON, expected to differ.
+	if !reflect.DeepEqual(written, fixed) {
+		return nil, fmt.Errorf("not writing fixes: could not apply all fixes to the dashboard JSON")
+	}
+	for _, r := range fixes {
+		r.Severity = Fixed
+	}
+	return data, nil
 }

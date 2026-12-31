@@ -5,11 +5,9 @@ import (
 	"io"
 	"os"
 	"path"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"github.com/zeitlinger/conflate"
 
 	"github.com/grafana/dashboard-linter/lint"
 )
@@ -75,17 +73,20 @@ var lintCmd = &cobra.Command{
 			return fmt.Errorf("failed to lint dashboard: %v", err)
 		}
 
+		results.Configure(config)
 		if config.Autofix {
-			changes := results.AutoFix(&dashboard)
-			if changes > 0 {
-				err = write(dashboard, filename, buf)
-				if err != nil {
+			fixed, err := results.AutoFixJSON(dashboard)
+			if err != nil {
+				results.ReportByRule()
+				return fmt.Errorf("failed to fix dashboard: %w", err)
+			}
+			if fixed != nil {
+				if err := os.WriteFile(filename, fixed, 0600); err != nil {
 					return err
 				}
 			}
 		}
 
-		results.Configure(config)
 		results.ReportByRule()
 
 		if lintStrictFlag && results.MaximumSeverity() >= lint.Warning {
@@ -93,25 +94,6 @@ var lintCmd = &cobra.Command{
 		}
 		return nil
 	},
-}
-
-func write(dashboard lint.Dashboard, filename string, old []byte) error {
-	newBytes, err := dashboard.Marshal()
-	if err != nil {
-		return err
-	}
-	c := conflate.New()
-	err = c.AddData(old, newBytes)
-	if err != nil {
-		return err
-	}
-	b, err := c.MarshalJSON()
-	if err != nil {
-		return err
-	}
-	json := strings.ReplaceAll(string(b), "\"options\": null,", "\"options\": [],")
-
-	return os.WriteFile(filename, []byte(json), 0600)
 }
 
 var rulesCmd = &cobra.Command{

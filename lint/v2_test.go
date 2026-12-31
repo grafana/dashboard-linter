@@ -184,4 +184,16 @@ func TestLintV2Dashboard(t *testing.T) {
 		assert.True(t, ruleHasError(results, "template-on-time-change-reload-rule"),
 			"on-time-range rule should fire for an onDashboardLoad query variable")
 	})
+
+	t.Run("AutoFixJSON writes to the original variable after a skipped one", func(t *testing.T) {
+		original := strings.Replace(v2Dashboard, `"variables": [`, `"variables": [{"kind":"UnknownVariable"},`, 1)
+		load := strings.Replace(original, `"onTimeRangeChanged"`, `"onDashboardLoad"`, 1)
+		results, dashboards := lintJSON(t, load)
+
+		fixed, err := results.AutoFixJSON(dashboards[0])
+
+		require.NoError(t, err)
+		want := strings.Replace(original, `"editable": true`, `"editable": false`, 1)
+		require.JSONEq(t, want, string(fixed))
+	})
 }
