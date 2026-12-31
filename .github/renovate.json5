@@ -2,6 +2,10 @@
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:recommended"],
   schedule: ["on Monday"],
+  vulnerabilityAlerts: {
+    // Keep other alerts separate by dependency and datasource.
+    groupName: "{{{replace '^go[.]opentelemetry[.]io/otel(/.*)?$' 'OpenTelemetry' depName}}} security ({{{datasource}}})",
+  },
   ignoreDeps: [
     "github.com/grafana/grafana/apps/dashboard",
     "github.com/grafana/grafana/pkg/apimachinery",
