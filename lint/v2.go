@@ -1,9 +1,11 @@
 package lint
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	dashv2 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v2"
@@ -28,12 +30,12 @@ func isV2APIVersion(apiVersion string) bool {
 // v2-required-fields-rule can report the specific problem rather than aborting.
 func newDashboardFromV2(spec json.RawMessage, apiVersion string) (Dashboard, error) {
 	var s dashv2.DashboardSpec
-	if err := json.Unmarshal(spec, &s); err != nil {
+	if err := unmarshalExact(spec, &s); err != nil {
 		// Partial parse to salvage the title for readable error messages.
 		var partial struct {
 			Title string `json:"title"`
 		}
-		_ = json.Unmarshal(spec, &partial)
+		_ = unmarshalExact(spec, &partial)
 		return Dashboard{Title: partial.Title, APIVersion: apiVersion, Spec: spec, V2ParseError: true, V2ParseErrorMsg: err.Error()}, nil
 	}
 
@@ -58,11 +60,12 @@ func newDashboardFromV2(spec json.RawMessage, apiVersion string) (Dashboard, err
 
 // panelsFromV2 converts the v2 element map into the linter's panel slice.
 // Library panels are skipped because they carry no inline spec to lint.
-// Panels are sorted by id so output is deterministic (the element map has no
+// Panels are sorted by id, then element name, so output is deterministic (the element map has no
 // inherent order; layout/order is irrelevant to linting).
 func panelsFromV2(elements map[string]dashv2.DashboardElement) ([]Panel, error) {
 	var panels []Panel
-	for _, el := range elements {
+	for _, name := range slices.Sorted(maps.Keys(elements)) {
+		el := elements[name]
 		if el.PanelKind == nil {
 			continue
 		}
@@ -72,7 +75,7 @@ func panelsFromV2(elements map[string]dashv2.DashboardElement) ([]Panel, error) 
 		}
 		panels = append(panels, p)
 	}
-	sort.Slice(panels, func(i, j int) bool { return panels[i].Id < panels[j].Id })
+	slices.SortStableFunc(panels, func(a, b Panel) int { return cmp.Compare(a.Id, b.Id) })
 	return panels, nil
 }
 
@@ -154,8 +157,9 @@ func datasourceFromV2(q dashv2.DashboardDataQueryKind) interface{} {
 
 func templatesFromV2(vars []dashv2.DashboardVariableKind) []Template {
 	var templates []Template
-	for _, v := range vars {
+	for i, v := range vars {
 		if t, ok := templateFromV2(v); ok {
+			t.v2Index = i
 			templates = append(templates, t)
 		}
 	}
