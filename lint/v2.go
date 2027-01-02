@@ -123,7 +123,10 @@ func panelFromV2(ps dashv2.DashboardPanelSpec) (Panel, error) {
 func targetsFromV2(queries []dashv2.DashboardPanelQueryKind) []Target {
 	var targets []Target
 	for _, q := range queries {
+		instant, _ := q.Spec.Query.Spec["instant"].(bool)
+		isRange, _ := q.Spec.Query.Spec["range"].(bool)
 		targets = append(targets, Target{
+			Instant: instant, Range: isRange,
 			RefId:      q.Spec.RefId,
 			Hide:       q.Spec.Hidden,
 			Expr:       stringFromQuerySpec(q.Spec.Query, "expr"),
@@ -136,12 +139,16 @@ func targetsFromV2(queries []dashv2.DashboardPanelQueryKind) []Target {
 // datasourceFromV2 maps a v2 DataQuery datasource into the shape the linter's
 // GetDataSource understands: a map with "uid" (the templated reference, e.g.
 // "$datasource") and "type" (the query group, e.g. "prometheus"/"loki").
-// Returns nil when there is no datasource reference.
+// The plugin group still identifies the datasource type when the UID is omitted.
 func datasourceFromV2(q dashv2.DashboardDataQueryKind) interface{} {
-	if q.Datasource == nil || q.Datasource.Name == nil || *q.Datasource.Name == "" {
+	var uid string
+	if q.Datasource != nil && q.Datasource.Name != nil {
+		uid = *q.Datasource.Name
+	}
+	if uid == "" && q.Group == "" {
 		return nil
 	}
-	m := map[string]interface{}{"uid": *q.Datasource.Name}
+	m := map[string]interface{}{"uid": uid}
 	if q.Group != "" {
 		m["type"] = q.Group
 	}
@@ -168,6 +175,7 @@ func templateFromV2(v dashv2.DashboardVariableKind) (Template, bool) {
 			Name:       s.Name,
 			Label:      deref(s.Label),
 			Multi:      s.Multi,
+			IncludeAll: s.IncludeAll,
 			AllValue:   deref(s.AllValue),
 			Refresh:    refreshFromV2(s.Refresh),
 			Query:      stringFromQuerySpec(s.Query, "query"),
@@ -176,18 +184,19 @@ func templateFromV2(v dashv2.DashboardVariableKind) (Template, bool) {
 	case v.DatasourceVariableKind != nil:
 		s := v.DatasourceVariableKind.Spec
 		return Template{
-			Type:     "datasource",
-			Name:     s.Name,
-			Label:    deref(s.Label),
-			Multi:    s.Multi,
-			AllValue: deref(s.AllValue),
-			Refresh:  refreshFromV2(s.Refresh),
+			Type:       "datasource",
+			Name:       s.Name,
+			Label:      deref(s.Label),
+			Multi:      s.Multi,
+			IncludeAll: s.IncludeAll,
+			AllValue:   deref(s.AllValue),
+			Refresh:    refreshFromV2(s.Refresh),
 			// The datasource type drives prometheus/loki detection in the rules.
 			Query: s.PluginId,
 		}, true
 	case v.CustomVariableKind != nil:
 		s := v.CustomVariableKind.Spec
-		return Template{Type: "custom", Name: s.Name, Label: deref(s.Label), Multi: s.Multi, AllValue: deref(s.AllValue), Query: s.Query}, true
+		return Template{Type: "custom", Name: s.Name, Label: deref(s.Label), Multi: s.Multi, IncludeAll: s.IncludeAll, AllValue: deref(s.AllValue), Query: s.Query}, true
 	case v.IntervalVariableKind != nil:
 		s := v.IntervalVariableKind.Spec
 		return Template{Type: "interval", Name: s.Name, Label: deref(s.Label), Query: s.Query}, true

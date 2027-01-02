@@ -11,10 +11,17 @@ import (
 // ConfigurationFile contains a map for rule exclusions, and warnings, where the key is the
 // rule name to be excluded or downgraded to a warning
 type ConfigurationFile struct {
-	Exclusions map[string]*ConfigurationRuleEntries `yaml:"exclusions"`
-	Warnings   map[string]*ConfigurationRuleEntries `yaml:"warnings"`
-	Verbose    bool                                 `yaml:"-"`
-	Autofix    bool                                 `yaml:"-"`
+	Exclusions  map[string]*ConfigurationRuleEntries `yaml:"exclusions"`
+	Warnings    map[string]*ConfigurationRuleEntries `yaml:"warnings"`
+	MultiSelect MultiSelectConfig                    `yaml:"multiSelect"`
+	Verbose     bool                                 `yaml:"-"`
+	Autofix     bool                                 `yaml:"-"`
+}
+
+// MultiSelectConfig enables the two advisory checks independently.
+type MultiSelectConfig struct {
+	WarnOnBlankAllValue bool                 `yaml:"warnOnBlankAllValue"`
+	SingleValueStats    []ConfigurationEntry `yaml:"singleValueStats"`
 }
 
 type ConfigurationRuleEntries struct {
@@ -34,6 +41,23 @@ type ConfigurationEntry struct {
 	Alert string `json:"alert,omitempty"`
 	// This gets (un)marshalled as a string, because a 0 index is valid, but also the zero value of an int
 	TargetIdx string `json:"targetIdx"`
+}
+
+// UnmarshalYAML accepts the documented targetIdx and the legacy lowercase spelling.
+func (ce *ConfigurationEntry) UnmarshalYAML(node *yaml.Node) error {
+	type entry ConfigurationEntry
+	var raw struct {
+		EntryData entry   `yaml:",inline"`
+		Index     *string `yaml:"targetIdx"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	*ce = ConfigurationEntry(raw.EntryData)
+	if raw.Index != nil {
+		ce.TargetIdx = *raw.Index
+	}
+	return nil
 }
 
 func (cre *ConfigurationRuleEntries) AddEntry(e ConfigurationEntry) {
@@ -59,28 +83,38 @@ func (ce *ConfigurationEntry) IsMatch(r ResultContext) bool {
 	return true
 }
 
-func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
-	{
-		exclusions, ok := cf.Exclusions[res.Rule.Name()]
-		matched := false
-		if exclusions != nil {
-			for _, ce := range exclusions.Entries {
-				if ce.IsMatch(res) {
-					matched = true
-				}
-			}
-			if len(exclusions.Entries) == 0 {
-				matched = true
-			}
-		} else if ok {
-			matched = true
+func (cf *ConfigurationFile) excluded(name string, res ResultContext) bool {
+	exclusions, ok := cf.Exclusions[name]
+	if exclusions == nil || len(exclusions.Entries) == 0 {
+		return ok
+	}
+	for _, entry := range exclusions.Entries {
+		if entry.IsMatch(res) {
+			return true
 		}
-		if matched {
-			for i, r := range res.Result.Results {
-				r.Severity = Exclude
-				r.Message += " (Excluded)"
-				res.Result.Results[i] = r
+	}
+	return false
+}
+
+func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
+	// Mixtool applies exclusions after running NewRuleSet. Recheck only targets
+	// where an excluded dedicated rule could have suppressed a matcher error.
+	if res.Rule.Name() == "target-multiselect-rule" && res.Dashboard != nil && res.Panel != nil && res.Target != nil &&
+		(cf.excluded("target-job-rule", res) || cf.excluded("target-instance-rule", res)) {
+		findings := newTargetMultiSelectRule(cf).fn(*res.Dashboard, *res.Panel, *res.Target)
+		if len(findings.Results) > 0 {
+			res.Result.Results = make([]FixableResult, len(findings.Results))
+			for i, finding := range findings.Results {
+				res.Result.Results[i] = FixableResult{Result: finding.Result}
 			}
+		}
+	}
+
+	if cf.excluded(res.Rule.Name(), res) {
+		for i, r := range res.Result.Results {
+			r.Severity = Exclude
+			r.Message += " (Excluded)"
+			res.Result.Results[i] = r
 		}
 	}
 

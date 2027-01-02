@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -57,7 +57,7 @@ var lintCmd = &cobra.Command{
 
 		// if no config flag was passed, set a default path of a .lint file in the dashboards directory
 		if lintConfigFlag == "" {
-			lintConfigFlag = path.Join(path.Dir(filename), ".lint")
+			lintConfigFlag = filepath.Join(filepath.Dir(filename), ".lint")
 		}
 
 		config := lint.NewConfigurationFile()
@@ -67,7 +67,7 @@ var lintCmd = &cobra.Command{
 		config.Verbose = lintVerboseFlag
 		config.Autofix = lintAutofixFlag
 
-		rules := lint.NewRuleSet()
+		rules := lint.NewRuleSetWithConfig(config)
 		results, err := rules.Lint([]lint.Dashboard{dashboard})
 		if err != nil {
 			return fmt.Errorf("failed to lint dashboard: %v", err)

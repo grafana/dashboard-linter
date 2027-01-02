@@ -171,6 +171,15 @@ type RuleSet struct {
 }
 
 func NewRuleSet() RuleSet {
+	return NewRuleSetWithConfig(NewConfigurationFile())
+}
+
+// NewRuleSetWithConfig selects checks that depend on dashboard author intent.
+// ResultSet.Configure still applies severity changes after linting.
+func NewRuleSetWithConfig(config *ConfigurationFile) RuleSet {
+	if config == nil {
+		config = NewConfigurationFile()
+	}
 	return RuleSet{
 		rules: []Rule{
 			NewTemplateDatasourceRule(),
@@ -188,6 +197,9 @@ func NewRuleSet() RuleSet {
 			NewTargetRateIntervalRule(),
 			NewTargetJobRule(),
 			NewTargetInstanceRule(),
+			newTargetMultiSelectRule(config),
+			newTargetAllValueRule(config),
+			newTargetSingleStatRule(config.MultiSelect.SingleValueStats),
 			NewTargetCounterAggRule(),
 			NewUneditableRule(),
 			NewV2RequiredFieldsRule(),

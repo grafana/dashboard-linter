@@ -177,42 +177,35 @@ var variableRegexp = regexp.MustCompile(
 	}, "|"),
 )
 
-func expandVariables(expr string, variables []Template) (string, error) {
-	parts := strings.Split(expr, "\"")
-	for i, part := range parts {
-		if i%2 == 1 {
-			// Inside a double quote string, just add it
-			continue
-		}
+// Consume comments and PromQL string literals before looking for variables.
+// Quoted matcher values must retain their Grafana references for the rules.
+var promQLVariableRegexp = regexp.MustCompile(
+	`#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|` + variableRegexp.String(),
+)
 
-		// Accumulator to store the processed submatches
-		var subparts []string
-		// Cursor indicates where we are in the part being processed
-		cursor := 0
-		for _, v := range variableRegexp.FindAllStringSubmatchIndex(part, -1) {
-			// Add all until match starts
-			subparts = append(subparts, part[cursor:v[0]])
-			// Iterate on all the subgroups and find the one that matched
-			for j := 2; j < len(v); j += 2 {
-				if v[j] < 0 {
-					continue
-				}
-				// Replace the match with sample value
-				val, err := variableSampleValue(part[v[j]:v[j+1]], variables)
-				if err != nil {
-					return "", err
-				}
-				subparts = append(subparts, val)
+func expandVariables(expr string, variables []Template) (string, error) {
+	var out strings.Builder
+	cursor := 0
+	for _, match := range promQLVariableRegexp.FindAllStringSubmatchIndex(expr, -1) {
+		for j := 2; j < len(match); j += 2 {
+			if match[j] < 0 {
+				continue
 			}
-			// Move the start cursor at the end of the current match
-			cursor = v[1]
+			value, err := variableSampleValue(expr[match[j]:match[j+1]], variables)
+			if err != nil {
+				return "", err
+			}
+			out.WriteString(expr[cursor:match[0]])
+			out.WriteString(value)
+			cursor = match[1]
+			break
 		}
-		// Add rest of the string
-		subparts = append(subparts, parts[i][cursor:])
-		// Merge all back into the parts
-		parts[i] = strings.Join(subparts, "")
 	}
-	return strings.Join(parts, "\""), nil
+	if cursor == 0 {
+		return expr, nil
+	}
+	out.WriteString(expr[cursor:])
+	return out.String(), nil
 }
 
 func expandLogQLVariables(expr string, variables []Template) (string, error) {
