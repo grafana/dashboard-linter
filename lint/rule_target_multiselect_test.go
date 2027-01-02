@@ -491,3 +491,44 @@ func TestMultiSelectExportedDatasource(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiSelectMixtoolExclusions(t *testing.T) {
+	for _, name := range []string{"job", "instance"} {
+		t.Run(name, func(t *testing.T) {
+			d := Dashboard{Title: "Production"}
+			d.Templating.List = []Template{
+				{Name: "datasource", Type: "datasource", Query: Prometheus},
+				{Name: name, Multi: true},
+			}
+			target := Target{Expr: fmt.Sprintf("up{%s=\"$%s\"}", name, name)}
+			d.Panels = []Panel{{Title: "Health", Targets: []Target{target, target}}}
+
+			// Mixtool uses the default rules and applies .lint to each result afterwards.
+			rules := NewRuleSet()
+			results, err := rules.Lint([]Dashboard{d})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := NewConfigurationFile()
+			dedicated := "target-" + name + "-rule"
+			cfg.Exclusions[dedicated] = &ConfigurationRuleEntries{Entries: []ConfigurationEntry{{TargetIdx: "0"}}}
+			byRule := results.ByRule()
+			for rule, want := range map[string][]Severity{
+				dedicated:                 {Exclude, Error},
+				"target-multiselect-rule": {Error, Quiet},
+			} {
+				if len(byRule[rule]) != len(want) {
+					t.Fatalf("%s: want one result per target", rule)
+				}
+				for _, ctx := range byRule[rule] {
+					got := cfg.Apply(ctx).Result.Results
+					if len(got) != 1 || got[0].Severity != want[ctx.Target.Idx] {
+						t.Errorf("%s target %d: want severity %v, got %+v", rule, ctx.Target.Idx, want[ctx.Target.Idx], got)
+					} else if rule == "target-multiselect-rule" && ctx.Target.Idx == 0 && !strings.Contains(got[0].Message, "=~") {
+						t.Errorf("missing regex suggestion: %s", got[0].Message)
+					}
+				}
+			}
+		})
+	}
+}

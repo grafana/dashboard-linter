@@ -97,6 +97,19 @@ func (cf *ConfigurationFile) excluded(name string, res ResultContext) bool {
 }
 
 func (cf *ConfigurationFile) Apply(res ResultContext) ResultContext {
+	// Mixtool applies exclusions after running NewRuleSet. Recheck only targets
+	// where an excluded dedicated rule could have suppressed a matcher error.
+	if res.Rule.Name() == "target-multiselect-rule" && res.Dashboard != nil && res.Panel != nil && res.Target != nil &&
+		(cf.excluded("target-job-rule", res) || cf.excluded("target-instance-rule", res)) {
+		findings := newTargetMultiSelectRule(cf).fn(*res.Dashboard, *res.Panel, *res.Target)
+		if len(findings.Results) > 0 {
+			res.Result.Results = make([]FixableResult, len(findings.Results))
+			for i, finding := range findings.Results {
+				res.Result.Results[i] = FixableResult{Result: finding.Result}
+			}
+		}
+	}
+
 	if cf.excluded(res.Rule.Name(), res) {
 		for i, r := range res.Result.Results {
 			r.Severity = Exclude
